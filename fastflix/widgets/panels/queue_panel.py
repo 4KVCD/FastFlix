@@ -284,7 +284,9 @@ class EncodingQueue(FlixList):
         self.priority_widget.addItems(
             ([] if reusables.win_based else ["Realtime"]) + ["High", "Above Normal", "Normal", "Below Normal", "Idle"]
         )
-        self.priority_widget.setCurrentText("Normal")
+        # Encodes start at the saved priority: the worker process starts at "Normal" until told otherwise
+        self.priority_widget.setCurrentText(self.app.fastflix.config.priority)
+        self.app.fastflix.worker_queue.put(["priority", self.app.fastflix.config.priority])
         self.priority_widget.currentIndexChanged.connect(self.set_priority)
 
         self.clear_queue = QtWidgets.QPushButton(
@@ -672,4 +674,7 @@ class EncodingQueue(FlixList):
         )
 
     def set_priority(self):
-        self.app.fastflix.worker_queue.put(["priority", self.priority_widget.currentText()])
+        priority = self.priority_widget.currentText()
+        self.app.fastflix.worker_queue.put(["priority", priority])
+        self.app.fastflix.config.priority = priority
+        self.app.fastflix.config.save()
