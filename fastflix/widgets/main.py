@@ -18,6 +18,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from fastflix.encoders.common import helpers
 from fastflix.exceptions import FastFlixInternalException
+from fastflix.work_cleanup import write_owner
 from fastflix.ui_scale import scaler
 from fastflix.ui_constants import WIDTHS, HEIGHTS, ICONS
 from fastflix.ui_styles import ONYX_COLORS, get_onyx_combobox_style, get_onyx_button_style
@@ -551,6 +552,7 @@ class Main(VideoLoadMixin, EncodingMixin, PostEncodeMixin, QtWidgets.QWidget):
         if new_temp.exists():
             return self.get_temp_work_path()
         new_temp.mkdir()
+        write_owner(new_temp)  # so another FastFlix's cleanup leaves it alone while this one runs
         return new_temp
 
     def config_update(self, encoder_reload_needed=False):

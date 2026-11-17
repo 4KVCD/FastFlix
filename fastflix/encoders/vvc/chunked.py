@@ -817,6 +817,8 @@ def run(plan):
     if not take_lock(work_dir):
         log(f"Chunked encode: another run is encoding this job in {work_dir}")
         return 1
+    # FastFlix keeps this folder while the job that writes this output is in its queue, and deletes it after
+    write_json(work_dir / "job.json", {"output": plan["output"]})
     log(f"Chunked encode: work folder {work_dir} (kept after a cancel or crash: running the job again resumes it)")
     try:
         return run_locked(plan, work_dir)

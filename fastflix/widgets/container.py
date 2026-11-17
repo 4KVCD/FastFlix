@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 import logging
-import shutil
 import time
 from pathlib import Path
 
@@ -23,10 +22,9 @@ from fastflix.shared import (
     error_message,
     latest_fastflix,
     yes_no_message,
-    parse_filesafe_datetime,
-    is_date_older_than_7days,
 )
 from fastflix.ui_scale import scaler
+from fastflix.work_cleanup import clean_work_path
 from fastflix.ui_styles import get_scaled_stylesheet, get_menubar_stylesheet
 from fastflix.widgets.about import About
 from fastflix.widgets.changes import Changes
@@ -116,6 +114,7 @@ class Container(QtWidgets.QMainWindow):
         self.setWindowIcon(self.icon)
         self._constrain_to_screen()
         self.main.set_profile()
+        self.clean_temp_folders()  # what a killed FastFlix left (the queue is loaded by now)
 
         # Connect encoding signals to status bar
         self.main.encoding_status_signal.connect(lambda msg, state: self.status_bar.set_state(state, msg))
@@ -312,15 +311,8 @@ class Container(QtWidgets.QMainWindow):
                 a0.ignore()
                 return
 
+        self.clean_temp_folders()
         for item in self.app.fastflix.config.work_path.iterdir():
-            if item.is_dir() and item.stem.startswith("temp_"):
-                try:
-                    date_part = item.stem.split("_")[1]
-                    if is_date_older_than_7days(parse_filesafe_datetime(date_part)):
-                        shutil.rmtree(item, ignore_errors=True)
-                except Exception:
-                    logger.error(f"Failed to find datetime for temp folder {item.stem}, deleting!")
-                    shutil.rmtree(item, ignore_errors=True)
             if item.is_file() and item.name.startswith("concat_"):
                 item.unlink(missing_ok=True)
             if item.name.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".tiff", ".tif")):
@@ -660,6 +652,18 @@ class Container(QtWidgets.QMainWindow):
                 self.status_bar.set_state(STATE_COMPLETE, f"{t('HDR10+ tool has been downloaded to')} {result}")
             else:
                 error_message(t("Could not locate the downloaded HDR10+ tool"))
+
+    def clean_temp_folders(self):
+        """Delete the temp and chunked VVC folders no unfinished queued job needs (they resume from them)."""
+        try:
+            unfinished = [video for video in self.app.fastflix.conversion_list if not video.status.complete]
+            clean_work_path(
+                self.app.fastflix.config.work_path,
+                keep_dirs=[self.main.temp_dir] + [video.work_path for video in unfinished],
+                queued_outputs=[video.video_settings.output_path for video in unfinished],
+            )
+        except Exception:
+            logger.exception("Could not clean up the temporary folders")
 
     def clean_old_logs(self, show_errors=True):
         from fastflix.widgets.status_bar import Task as SBTask
