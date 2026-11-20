@@ -67,12 +67,22 @@ def psy_params(settings: VVCSettings, constant_qp: bool) -> list[str]:
     return params
 
 
+# VVenC presets FFmpeg's -preset does not know (it takes faster..slower): FFmpeg gets the preset each one refines,
+# and preset=<name> goes first in -vvenc-params, where VVenC sets the preset's coding tools again (not QP, rate
+# control, threads, bit depth, intra period or GOP); every key after it overrides it.
+VVENC_ONLY_PRESETS = {"smart-slower": "slower"}
+
+
+def ffmpeg_preset(settings: VVCSettings) -> str:
+    return VVENC_ONLY_PRESETS.get(settings.preset, settings.preset)
+
+
 def generated_vvenc_params(settings: VVCSettings, constant_qp: bool) -> list[str]:
     """The VVenC Key=Value options FastFlix sets from its panel."""
-    params = []
+    params = [f"preset={settings.preset}"] if settings.preset in VVENC_ONLY_PRESETS else []
     tune = tune_active(settings, constant_qp)
     if tune:
-        params.append("Tune=grain")  # first: everything after it overrides the tune
+        params.append("Tune=grain")  # first after the preset: everything after it overrides the tune
     qp_mode = settings.qp is not None and not settings.bitrate
     if qp_mode and not float(settings.qp).is_integer():
         params.append(f"QP={float(settings.qp):g}")
@@ -280,6 +290,7 @@ def build(fastflix: FastFlix):
     vvc_params += settings.vvc_params
     vvenc_params = ["-vvenc-params", ":".join(vvc_params)] if vvc_params else []
 
+    preset = ffmpeg_preset(settings)
     extra = shlex.split(settings.extra) if settings.extra else []
     extra_both = shlex.split(settings.extra) if settings.extra and settings.extra_both_passes else []
 
@@ -287,7 +298,7 @@ def build(fastflix: FastFlix):
         command_1 = (
             beginning
             + vvenc_params
-            + ["-pass", "1", "-passlogfile", str(pass_log_file), "-b:v", settings.bitrate, "-preset:v", settings.preset]
+            + ["-pass", "1", "-passlogfile", str(pass_log_file), "-b:v", settings.bitrate, "-preset:v", preset]
             + extra_both
             + ["-an", "-sn", "-dn"]
             + output_fps
@@ -296,7 +307,7 @@ def build(fastflix: FastFlix):
         command_2 = (
             beginning
             + vvenc_params
-            + ["-pass", "2", "-passlogfile", str(pass_log_file), "-b:v", settings.bitrate, "-preset:v", settings.preset]
+            + ["-pass", "2", "-passlogfile", str(pass_log_file), "-b:v", settings.bitrate, "-preset:v", preset]
             + extra
             + ending
         )
@@ -307,9 +318,7 @@ def build(fastflix: FastFlix):
 
     elif settings.qp is not None:
         # FFmpeg's -qp takes whole numbers only; a fractional QP is passed as QP= in -vvenc-params, which wins
-        encode_args = (
-            vvenc_params + ["-qp:v", str(int(float(settings.qp))), "-b:v", "0", "-preset:v", settings.preset] + extra
-        )
+        encode_args = vvenc_params + ["-qp:v", str(int(float(settings.qp))), "-b:v", "0", "-preset:v", preset] + extra
         if chunked:
             return [chunked_command(fastflix, beginning, encode_args, ending)]
         return [Command(command=beginning + encode_args + ending, name="Single pass CRF", exe="ffmpeg")]

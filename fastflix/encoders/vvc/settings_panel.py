@@ -12,7 +12,7 @@ from fastflix.models.fastflix_app import FastFlixApp
 
 logger = logging.getLogger("fastflix")
 
-presets = ["faster", "fast", "medium", "slow", "slower"]
+presets = ["faster", "fast", "medium", "slow", "slower", "smart-slower"]
 
 recommended_bitrates = [
     "150k     (320x240p @ 30fps)",
@@ -360,7 +360,10 @@ class VVC(SettingPanel):
             tooltip=(
                 "preset: The slower the preset, the better the compression and quality\n"
                 "Slow is the slowest preset personally recommended,\n"
-                "presets slower than this result in much smaller gains"
+                "presets slower than this result in much smaller gains\n"
+                "smart-slower: close to slower's compression at about half its time\n"
+                "(1080p: 85 % faster than slower for a 1.25 % BD-rate loss,\n"
+                "2.22x slow's time for a 4.34 % BD-rate gain over slow)"
             ),
             connect="default",
             opt="preset",

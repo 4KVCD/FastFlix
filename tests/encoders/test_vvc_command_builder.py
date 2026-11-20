@@ -392,6 +392,18 @@ def test_vvc_grain_tune_comes_first_and_owns_its_keys():
     assert capped[-1] == "PsyRD=1"
 
 
+def test_vvc_smart_slower_is_sent_as_slower_with_its_vvenc_preset_first():
+    """FFmpeg's -preset knows only faster..slower: smart-slower goes to VVenC as the first -vvenc-params key."""
+    for cmd in (
+        _build_with_settings(preset="smart-slower", tune_grain=True)[0].command,
+        _build_with_settings(preset="smart-slower", qp=None, bitrate="6000k")[1].command,
+    ):
+        assert cmd[cmd.index("-preset:v") + 1] == "slower"
+        assert _param_list(cmd)[0] == "preset=smart-slower"
+    cmd = _build_with_settings(preset="slower")[0].command
+    assert cmd[cmd.index("-preset:v") + 1] == "slower" and not any(k.startswith("preset=") for k in _param_list(cmd))
+
+
 def test_vvc_psy_without_tune_keeps_qpa_and_flat_inter_qp_turns_it_off():
     cmd = _build_with_settings(psy_rd=1.0, psy_rdoq=0.25)[0].command
     assert _param_list(cmd)[-2:] == ["PsyRD=1", "PsyRDOQ=0.25"]
