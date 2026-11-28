@@ -134,11 +134,12 @@ value_combos = [
             ("Every 2 pictures", 1),
             ("Every picture", 0),
         ],
-        "FgaIntervalLog2: how often film grain analysis measures the grain (a GOP is 32 pictures).\n"
+        "FgaMaxTempDepth: how often film grain analysis measures the grain (for VVenC's default GOP of\n"
+        "32 pictures; with your own smaller GOPSize it measures more often than the label says).\n"
         "Once per GOP is VVenC's default. More often follows grain changes within a GOP more closely;\n"
         "each extra analysed picture costs a filtered copy, the analysis and, where MCTF does not filter\n"
         "that picture, a motion search, and holds its buffers until its GOP is coded (slower, more RAM).\n"
-        "VVenC refuses it with a GOPSize it does not divide or with one-pass look-ahead in your own options.",
+        "VVenC refuses it with one-pass look-ahead in your own options.",
     ),
     (
         "threads",

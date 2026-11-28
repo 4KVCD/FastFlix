@@ -107,8 +107,10 @@ def generated_vvenc_params(settings: VVCSettings, constant_qp: bool) -> list[str
         params.append(f"fga={settings.fga}")
         if settings.fga_strength != 100:
             params.append(f"fgastrength={settings.fga_strength / 100:g}")
+        # fga_interval n = every 2**n-th picture. VVenC selects the pictures by temporal layer: at its default GOP of
+        # 32 (layers 0-5) layer depth 5 - n is every 2**n-th picture; -1 is its default, depth 0 (key pictures only)
         if settings.fga_interval >= 0:
-            params.append(f"FgaIntervalLog2={settings.fga_interval}")
+            params.append(f"FgaMaxTempDepth={5 - settings.fga_interval}")
     if settings.ifp != "auto":
         params.append(f"IFP={1 if settings.ifp == 'on' else 0}")
     if constant_qp and settings.num_parallel_gops != -1:

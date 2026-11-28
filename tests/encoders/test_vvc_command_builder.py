@@ -352,9 +352,10 @@ def test_vvc_grain_strength_and_speed_options():
         _build_with_settings(fga=3, fga_strength=50, num_parallel_gops=4, same_output_any_threads=True)[0].command
     )
     assert {"fga=3", "fgastrength=0.5", "NumParallelGOPs=4", "mtprofile=0"} <= set(params)
-    assert not any(param.lower().startswith("fgainterval") for param in params)  # automatic: VVenC's default
+    # Once per GOP is VVenC's default: no other fga option is sent
+    assert [p for p in params if p.lower().startswith("fga")] == ["fga=3", "fgastrength=0.5"]
     params = _param_list(_build_with_settings(fga=2, fga_interval=3)[0].command)
-    assert "FgaIntervalLog2=3" in params
+    assert "FgaMaxTempDepth=2" in params  # every 8th picture: layers 0-2 of VVenC's 32-picture GOP
     params = _param_list(_build_with_settings(fga=0, fga_interval=3)[0].command)
     assert not any(param.lower().startswith("fga") for param in params)
 
