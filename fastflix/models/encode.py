@@ -689,7 +689,8 @@ class rav1eSettings(EncoderSettings):
 
 
 class SVTAV1Settings(EncoderSettings):
-    name: str = "AV1 (SVT AV1)"
+    # A Literal, so a saved SVT-AV1-Essential job (same fields, other name) does not load back as this class
+    name: Literal["AV1 (SVT AV1)"] = "AV1 (SVT AV1)"
     tile_columns: str = "0"
     tile_rows: str = "0"
     scene_detection: bool = False
@@ -713,6 +714,29 @@ class SVTAV1Settings(EncoderSettings):
     bitrate: Optional[str] = None
     svtav1_params: list[str] = Field(default_factory=list)
     lossless: bool = False
+
+
+class SVTAV1EssentialSettings(SVTAV1Settings):
+    """SVT-AV1-Essential (github.com/nekotrix/SVT-AV1-Essential) through an FFmpeg built with it.
+
+    The defaults are the Essential library's own (Source/Lib/Globals/enc_settings.c, v4.3.1), so the command sends
+    only what the user changed, except the preset: -1, the slowest and most compressing one.
+    """
+
+    name: Literal["AV1 (SVT-AV1 Essential)"] = "AV1 (SVT-AV1 Essential)"
+    speed: str = "-1"
+    tile_columns: str = "auto"  # auto = Essential's auto tiling
+    tile_rows: str = "auto"
+    scene_detection: bool = True
+    sharpness: str = "1"
+    enable_variance_boost: bool = True
+    variance_boost_strength: str = "1"
+    variance_octile: str = "4"
+    enable_qm: bool = True
+    qm_min: str = "2"
+    film_grain: int = 0  # -1 = Essential's automatic analysis, 0 = off, 1-50
+    qp: Optional[Union[int, float]] = 30  # Essential's "medium" quality at 1080p and below
+    single_pass: bool = True
 
 
 class SVTAVIFSettings(EncoderSettings):
@@ -925,6 +949,7 @@ setting_types = {
     "x264": x264Settings,
     "rav1e": rav1eSettings,
     "svt_av1": SVTAV1Settings,
+    "svt_av1_essential": SVTAV1EssentialSettings,
     "vp9": VP9Settings,
     "aom_av1": AOMAV1Settings,
     "gif": GIFSettings,

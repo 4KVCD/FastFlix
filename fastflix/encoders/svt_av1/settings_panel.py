@@ -70,6 +70,13 @@ film_grain_options = [
 
 class SVT_AV1(SettingPanel):
     profile_name = "svt_av1"
+    # Overridden by the SVT-AV1-Essential panel, which reuses this one
+    settings_class = SVTAV1Settings
+    film_grain_choices = film_grain_options
+    min_film_grain = 0
+    guide_url = "https://gitlab.com/AOMediaCodec/SVT-AV1/-/blob/master/Docs/Ffmpeg.md"
+    guide_name = "SVT-AV1 Encoding Guide"
+    offers_two_pass = False  # this panel always encodes in one pass
 
     def __init__(self, parent, main, app: FastFlixApp):
         super().__init__(parent, main, app)
@@ -105,13 +112,15 @@ class SVT_AV1(SettingPanel):
         grid.addLayout(self.init_film_grain_denoise(), 6, 2, 1, 4)
         grid.addLayout(self.init_svtav1_params(), 7, 2, 1, 4)
         grid.addLayout(self.init_lossless(), 8, 2, 1, 4)
+        if self.offers_two_pass:
+            grid.addLayout(self.init_single_pass(), 12, 0, 1, 2)
 
         grid.setRowStretch(13, 1)
         custom_layout = self._add_custom()
         guide_label = QtWidgets.QLabel(
             link(
-                "https://gitlab.com/AOMediaCodec/SVT-AV1/-/blob/master/Docs/Ffmpeg.md",
-                t("SVT-AV1 Encoding Guide"),
+                self.guide_url,
+                t(self.guide_name),
                 app.fastflix.config.theme,
             )
         )
@@ -153,13 +162,13 @@ class SVT_AV1(SettingPanel):
             label="Scene Detection", options=["false", "true"], widget_name="sc_detection", opt="scene_detection"
         )
 
-    # def init_single_pass(self):
-    #     return self._add_check_box(
-    #         label="Single Pass",
-    #         widget_name="single_pass",
-    #         tooltip="Single Pass Encoding",
-    #         opt="single_pass",
-    #     )
+    def init_single_pass(self):
+        return self._add_check_box(
+            label="Single Pass",
+            widget_name="single_pass",
+            tooltip="Off: two passes in bitrate mode, for a closer hit of the target size (CRF is always one pass)",
+            opt="single_pass",
+        )
 
     def init_preset(self):
         return self._add_combo_box(
@@ -284,7 +293,7 @@ class SVT_AV1(SettingPanel):
         self.labels.film_grain.setToolTip(t("Film grain synthesis level (0=off, higher=more grain)"))
         layout.addWidget(self.labels.film_grain)
         self.widgets.film_grain = QtWidgets.QComboBox()
-        self.widgets.film_grain.addItems(film_grain_options)
+        self.widgets.film_grain.addItems(self.film_grain_choices)
         self.widgets.film_grain.setToolTip(t("Film grain synthesis level (0=off, higher=more grain)"))
         self.widgets.film_grain.currentIndexChanged.connect(lambda: self.film_grain_update())
         self.opts["film_grain"] = "film_grain"
@@ -297,18 +306,19 @@ class SVT_AV1(SettingPanel):
         layout.addWidget(self.widgets.custom_film_grain)
 
         saved = self.app.fastflix.config.encoder_opt(self.profile_name, "film_grain")
-        if saved and str(saved) != "0":
-            matched = False
-            for i, opt in enumerate(film_grain_options):
-                if opt.startswith(str(saved)):
-                    self.widgets.film_grain.setCurrentIndex(i)
-                    matched = True
-                    break
-            if not matched:
-                self.widgets.film_grain.setCurrentIndex(len(film_grain_options) - 1)
-                self.widgets.custom_film_grain.setText(str(saved))
+        index = self._film_grain_index(saved)
+        self.widgets.film_grain.setCurrentIndex(index)
+        if index == len(self.film_grain_choices) - 1:
+            self.widgets.custom_film_grain.setText(str(saved))
 
         return layout
+
+    def _film_grain_index(self, value) -> int:
+        """The film grain choice of a value: its listed entry, else Custom (the last one)."""
+        for i, choice in enumerate(self.film_grain_choices):
+            if choice.startswith(f"{value or 0} "):
+                return i
+        return len(self.film_grain_choices) - 1
 
     def film_grain_update(self):
         custom = self.widgets.film_grain.currentText() == "Custom"
@@ -375,17 +385,11 @@ class SVT_AV1(SettingPanel):
 
     def _set_film_grain_from_value(self, saved):
         """Set film grain combo box and custom field from an integer value."""
-        if not saved or str(saved) == "0":
-            self.widgets.film_grain.setCurrentIndex(0)
+        index = self._film_grain_index(saved)
+        self.widgets.film_grain.setCurrentIndex(index)
+        if not saved:
             return
-        matched = False
-        for i, opt in enumerate(film_grain_options):
-            if opt.startswith(str(saved) + " "):
-                self.widgets.film_grain.setCurrentIndex(i)
-                matched = True
-                break
-        if not matched:
-            self.widgets.film_grain.setCurrentIndex(len(film_grain_options) - 1)
+        if index == len(self.film_grain_choices) - 1:
             self.widgets.custom_film_grain.setText(str(saved))
         self.film_grain_update()
 
@@ -414,7 +418,7 @@ class SVT_AV1(SettingPanel):
         film_grain_text = self.widgets.film_grain.currentText()
         if film_grain_text == "Custom":
             try:
-                film_grain = max(0, min(50, int(self.widgets.custom_film_grain.text())))
+                film_grain = max(self.min_film_grain, min(50, int(self.widgets.custom_film_grain.text())))
             except (ValueError, TypeError):
                 film_grain = 0
         else:
@@ -423,12 +427,12 @@ class SVT_AV1(SettingPanel):
             except (ValueError, TypeError):
                 film_grain = 0
 
-        settings = SVTAV1Settings(
+        settings = self.settings_class(
             speed=self.widgets.speed.currentText(),
             tune=self.widgets.tune.currentText().split(" ")[0],
             tile_columns=self.widgets.tile_columns.currentText(),
             tile_rows=self.widgets.tile_rows.currentText(),
-            single_pass=True,
+            single_pass=self.widgets.single_pass.isChecked() if self.offers_two_pass else True,
             scene_detection=bool(self.widgets.sc_detection.currentIndex()),
             qp_mode=self.widgets.qp_mode.currentText(),
             pix_fmt=self.widgets.pix_fmt.currentText().split(":")[1].strip(),

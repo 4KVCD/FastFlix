@@ -15,51 +15,83 @@ from fastflix.models.fastflix import FastFlix
 logger = logging.getLogger("fastflix")
 
 
+def tuning_params(settings: SVTAV1Settings, defaults: SVTAV1Settings) -> list[str]:
+    """The -svtav1-params for every tuning option that differs from the encoder library's own default.
+
+    `defaults` holds the library's defaults, so an untouched option is left to the library: mainline SVT-AV1 and
+    SVT-AV1-Essential differ in many of them. An option that only refines another (the variance boost strength, the
+    quantization matrix range) is sent only while that option is on.
+    """
+    params = []
+
+    def flag(on: bool) -> str:
+        return "1" if on else "0"
+
+    if settings.tune != defaults.tune:
+        params.append(f"tune={settings.tune}")
+    # Film grain synthesis is not compatible with lossless mode
+    if settings.film_grain and not settings.lossless:
+        params.append(f"film-grain={settings.film_grain}")
+        if settings.film_grain_denoise:
+            params.append("film-grain-denoise=1")
+    if settings.sharpness != defaults.sharpness:
+        params.append(f"sharpness={settings.sharpness}")
+    if settings.fast_decode != defaults.fast_decode:
+        params.append(f"fast-decode={settings.fast_decode}")
+    if settings.enable_variance_boost != defaults.enable_variance_boost:
+        params.append(f"enable-variance-boost={flag(settings.enable_variance_boost)}")
+    if settings.enable_variance_boost:
+        if settings.variance_boost_strength != defaults.variance_boost_strength:
+            params.append(f"variance-boost-strength={settings.variance_boost_strength}")
+        if settings.variance_octile != defaults.variance_octile:
+            params.append(f"variance-octile={settings.variance_octile}")
+    if settings.enable_tf != defaults.enable_tf:
+        params.append(f"enable-tf={settings.enable_tf}")
+    if settings.startup_mg_size != defaults.startup_mg_size:
+        params.append(f"startup-mg-size={settings.startup_mg_size}")
+    if settings.enable_qm != defaults.enable_qm:
+        params.append(f"enable-qm={flag(settings.enable_qm)}")
+    if settings.enable_qm:
+        if settings.qm_min != defaults.qm_min:
+            params.append(f"qm-min={settings.qm_min}")
+        if settings.qm_max != defaults.qm_max:
+            params.append(f"qm-max={settings.qm_max}")
+    return params
+
+
 @reusables.log_exception("fastflix", show_traceback=True)
 def build(fastflix: FastFlix):
     settings: SVTAV1Settings = fastflix.current_video.video_settings.video_encoder_settings
+    layout_params = [
+        f"tile-columns={settings.tile_columns}",
+        f"tile-rows={settings.tile_rows}",
+        f"scd={1 if settings.scene_detection else 0}",
+    ]
+    return build_svtav1(fastflix, settings, SVTAV1Settings(), layout_params)
+
+
+def build_svtav1(
+    fastflix: FastFlix,
+    settings: SVTAV1Settings,
+    defaults: SVTAV1Settings,
+    layout_params: list[str],
+    ffmpeg: str | None = None,
+):
+    """The commands of an SVT-AV1 encode through FFmpeg's libsvtav1.
+
+    `defaults` are the library's defaults (see tuning_params), `layout_params` the tile and scene-detection
+    parameters, and `ffmpeg` an FFmpeg to use instead of the normal one (one built with another SVT-AV1).
+    """
     beginning, ending, output_fps = generate_all(fastflix, "libsvtav1")
+    if ffmpeg:
+        beginning[0] = ffmpeg
 
     beginning.extend(["-preset", str(settings.speed)])
     beginning.extend(generate_color_details(fastflix))
 
     svtav1_params = settings.svtav1_params.copy()
-
-    if settings.tune != "1":
-        svtav1_params.append(f"tune={settings.tune}")
-    # Film grain synthesis is not compatible with lossless mode
-    if settings.film_grain and not settings.lossless:
-        svtav1_params.append(f"film-grain={settings.film_grain}")
-        if settings.film_grain_denoise:
-            svtav1_params.append("film-grain-denoise=1")
-    if settings.sharpness != "0":
-        svtav1_params.append(f"sharpness={settings.sharpness}")
-    if settings.fast_decode != "0":
-        svtav1_params.append(f"fast-decode={settings.fast_decode}")
-    if settings.enable_variance_boost:
-        svtav1_params.append("enable-variance-boost=1")
-        if settings.variance_boost_strength != "2":
-            svtav1_params.append(f"variance-boost-strength={settings.variance_boost_strength}")
-        if settings.variance_octile != "5":
-            svtav1_params.append(f"variance-octile={settings.variance_octile}")
-    if settings.enable_tf != "1":
-        svtav1_params.append(f"enable-tf={settings.enable_tf}")
-    if settings.startup_mg_size != "0":
-        svtav1_params.append(f"startup-mg-size={settings.startup_mg_size}")
-    if settings.enable_qm:
-        svtav1_params.append("enable-qm=1")
-        if settings.qm_min != "8":
-            svtav1_params.append(f"qm-min={settings.qm_min}")
-        if settings.qm_max != "15":
-            svtav1_params.append(f"qm-max={settings.qm_max}")
-
-    svtav1_params.extend(
-        [
-            f"tile-columns={settings.tile_columns}",
-            f"tile-rows={settings.tile_rows}",
-            f"scd={1 if settings.scene_detection else 0}",
-        ]
-    )
+    svtav1_params.extend(tuning_params(settings, defaults))
+    svtav1_params.extend(layout_params)
 
     if not fastflix.current_video.video_settings.remove_hdr:
         if (

@@ -235,6 +235,8 @@ class Config(BaseModel):
     ffprobe: Path = Field(default_factory=lambda: find_ffmpeg_file("ffprobe"))
     # An FFmpeg used only for VVC encodes, e.g. one built with a newer VVenC than the main FFmpeg's
     vvc_ffmpeg: Path | None = None
+    # An FFmpeg built with SVT-AV1-Essential; the "AV1 (SVT-AV1 Essential)" encoder is listed only when it is set
+    svt_av1_essential_ffmpeg: Path | None = None
     hdr10plus_parser: Path | None = Field(default_factory=find_hdr10plus_tool)
     nvencc: Path | None = Field(default_factory=lambda: find_rigaya_encoder("NVEncC"))
     vceencc: Path | None = Field(default_factory=lambda: find_rigaya_encoder("VCEEncC"))
@@ -447,6 +449,7 @@ class Config(BaseModel):
             "qsvencc",
             "gifski",
             "vvc_ffmpeg",
+            "svt_av1_essential_ffmpeg",
         )
         for key, value in data.items():
             if key == "profiles":
