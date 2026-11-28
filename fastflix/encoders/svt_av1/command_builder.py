@@ -76,11 +76,14 @@ def build_svtav1(
     defaults: SVTAV1Settings,
     layout_params: list[str],
     ffmpeg: str | None = None,
+    base_params: list[str] | None = None,
 ):
     """The commands of an SVT-AV1 encode through FFmpeg's libsvtav1.
 
     `defaults` are the library's defaults (see tuning_params), `layout_params` the tile and scene-detection
     parameters, and `ffmpeg` an FFmpeg to use instead of the normal one (one built with another SVT-AV1).
+    `base_params` go ahead of the user's own svtav1_params, so the user's entries override them (the last value
+    of a key wins).
     """
     beginning, ending, output_fps = generate_all(fastflix, "libsvtav1")
     if ffmpeg:
@@ -89,7 +92,8 @@ def build_svtav1(
     beginning.extend(["-preset", str(settings.speed)])
     beginning.extend(generate_color_details(fastflix))
 
-    svtav1_params = settings.svtav1_params.copy()
+    svtav1_params = list(base_params or [])
+    svtav1_params.extend(settings.svtav1_params)
     svtav1_params.extend(tuning_params(settings, defaults))
     svtav1_params.extend(layout_params)
 

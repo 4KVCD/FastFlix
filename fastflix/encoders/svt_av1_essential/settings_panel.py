@@ -22,8 +22,8 @@ class SVT_AV1_Essential(SVT_AV1):
             options=[str(x) for x in range(-1, 14)],
             tooltip=(
                 "Quality/Speed ratio modifier\n"
-                "-1 = slowest, maximum compression (the default here)\n"
-                "2 = Essential's 'slower' speed, 4 = 'slow', 5 = 'medium'"
+                "2 = Essential's 'slower' speed (the default here), 4 = 'slow', 5 = 'medium'\n"
+                "-1 = slowest, maximum compression, many times slower than 2"
             ),
             opt="speed",
         )

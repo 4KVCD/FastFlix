@@ -3,7 +3,7 @@ import functools
 from pathlib import Path
 from unittest import mock
 
-from fastflix.encoders.svt_av1_essential.command_builder import build
+from fastflix.encoders.svt_av1_essential.command_builder import build, essential_params
 from fastflix.models.encode import SVTAV1EssentialSettings
 from fastflix.models.video import VideoSettings
 
@@ -35,19 +35,41 @@ def _command(**settings):
     return commands[0].command
 
 
-def test_defaults_are_max_compression_and_leave_essential_defaults_alone():
+def _params(command):
+    return command[command.index("-svtav1-params") + 1].split(":")
+
+
+def test_defaults_send_only_what_differs_from_essential():
     command = _command()
     assert command[0] == str(ESSENTIAL_FFMPEG)
-    assert command[command.index("-preset") + 1] == "-1"
+    assert command[command.index("-preset") + 1] == "2"
     assert command[command.index("-crf") + 1] == "30"
-    assert "-svtav1-params" not in command  # every tuning option is Essential's own default
+    # The psychovisual options are off; adaptive quantization stays Essential's (SDR here, so the luma bias too)
+    assert _params(command) == ["qp-scale-compress-strength=0", "tf-strength=3", "sharpness=0"]
 
 
 def test_changed_options_are_sent():
     command = _command(enable_variance_boost=False, variance_octile="6", tile_columns="2", film_grain=-1)
-    params = command[command.index("-svtav1-params") + 1].split(":")
     # The octile only refines the boost, which is off; a hand-set tile count turns auto tiling off
-    assert params == ["film-grain=-1", "enable-variance-boost=0", "auto-tiling=0", "tile-columns=2", "tile-rows=0"]
+    assert _params(command)[2:] == [
+        "film-grain=-1",
+        "sharpness=0",
+        "enable-variance-boost=0",
+        "auto-tiling=0",
+        "tile-columns=2",
+        "tile-rows=0",
+    ]
+
+
+def test_custom_params_override_essential_options():
+    params = _params(_command(svtav1_params=["tf-strength=1"]))
+    assert params.index("tf-strength=1") > params.index("tf-strength=3")  # FFmpeg keeps a key's last value
+
+
+def test_luminance_bias_off_for_hdr_only():
+    settings = SVTAV1EssentialSettings()
+    assert "luminance-qp-bias=0" in essential_params(settings, hdr=True)
+    assert not any(param.startswith("luminance-qp-bias") for param in essential_params(settings, hdr=False))
 
 
 def test_two_pass_bitrate():

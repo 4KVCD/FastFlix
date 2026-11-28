@@ -719,16 +719,25 @@ class SVTAV1Settings(EncoderSettings):
 class SVTAV1EssentialSettings(SVTAV1Settings):
     """SVT-AV1-Essential (github.com/nekotrix/SVT-AV1-Essential) through an FFmpeg built with it.
 
-    The defaults are the Essential library's own (Source/Lib/Globals/enc_settings.c, v4.3.1), so the command sends
-    only what the user changed, except the preset: -1, the slowest and most compressing one.
+    The field defaults here are FastFlix's; the library's own are in the Essential command builder's LIBRARY_DEFAULTS,
+    and an option is sent only where the two differ. FastFlix's differ in:
+    - the preset: 2 (Essential's "slower"); a 2-pass bitrate encode of a 2-hour 4K HDR movie with automatic film
+      grain comes to about 11-12 hours on a Core Ultra 9 285K, scaled from a 20 s clip (-1, the slowest, about 8 days)
+    - the psychovisual options, off: sharpness 0 and qp_scale_compress_strength 0 (library 1), tf_strength 3
+      (library 1, which Essential lowered from mainline's 3 to keep grain and detail)
+    Adaptive quantization stays as the library has it: variance boost, the luminance QP bias (off for HDR output, as
+    Essential's own app does), quantization matrices. Tune stays 1 (PSNR); 0 (VQ) is the psychovisual tune.
     """
 
     name: Literal["AV1 (SVT-AV1 Essential)"] = "AV1 (SVT-AV1 Essential)"
-    speed: str = "-1"
+    speed: str = "2"
     tile_columns: str = "auto"  # auto = Essential's auto tiling
     tile_rows: str = "auto"
     scene_detection: bool = True
-    sharpness: str = "1"
+    sharpness: str = "0"
+    qp_scale_compress_strength: str = "0"  # 0-8; the SVT-AV1-PSY temporal consistency QP scaling
+    tf_strength: str = "3"  # 0-4, temporal filter strength
+    luminance_qp_bias: str = "10"  # 0-100, lower QP for darker frames
     enable_variance_boost: bool = True
     variance_boost_strength: str = "1"
     variance_octile: str = "4"
