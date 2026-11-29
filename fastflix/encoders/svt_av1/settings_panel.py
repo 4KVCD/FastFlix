@@ -159,7 +159,12 @@ class SVT_AV1(SettingPanel):
 
     def init_sc_detection(self):
         return self._add_combo_box(
-            label="Scene Detection", options=["false", "true"], widget_name="sc_detection", opt="scene_detection"
+            label="Scene Detection",
+            options=["false", "true"],
+            widget_name="sc_detection",
+            opt="scene_detection",
+            tooltip="Key frames at scene cuts.\nAlways off in two-pass bitrate mode: with it on, SVT-AV1's second pass "
+            "runs out of bits partway through a long video and undershoots the bitrate",
         )
 
     def init_single_pass(self):

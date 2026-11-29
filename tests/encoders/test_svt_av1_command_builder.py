@@ -2,7 +2,7 @@
 from unittest import mock
 
 from fastflix.encoders.common.helpers import null
-from fastflix.encoders.svt_av1.command_builder import build
+from fastflix.encoders.svt_av1.command_builder import build, scene_detection_on
 from fastflix.models.encode import SVTAV1Settings
 from fastflix.models.video import VideoSettings
 
@@ -362,3 +362,11 @@ def test_svt_av1_user_params_merge_and_ui_wins():
 def test_svt_av1_film_grain_full_range():
     _, params = _build_with_settings(film_grain=50)
     assert "film-grain=50" in params.split(":")
+
+
+def test_scene_detection_off_in_two_pass_bitrate_only():
+    # With key frames at scene cuts, SVT-AV1's second pass runs out of bits partway through and undershoots
+    assert not scene_detection_on(SVTAV1Settings(scene_detection=True, single_pass=False, bitrate="900k"))
+    assert scene_detection_on(SVTAV1Settings(scene_detection=True, single_pass=True, bitrate="900k"))
+    assert scene_detection_on(SVTAV1Settings(scene_detection=True, single_pass=False, bitrate=None, qp=30))
+    assert not scene_detection_on(SVTAV1Settings(scene_detection=False, single_pass=True, bitrate=None, qp=30))

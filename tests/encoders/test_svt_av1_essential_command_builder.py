@@ -84,6 +84,8 @@ def test_two_pass_bitrate():
     assert first[0] == second[0] == str(ESSENTIAL_FFMPEG)
     assert first[first.index("-pass") + 1] == "1" and "-an" in first
     assert second[second.index("-pass") + 1] == "2" and second[-1] == "output.mkv"
+    # Scene detection (Essential's default) would make the second pass run out of bits partway through
+    assert _params(first)[-1] == _params(second)[-1] == "scd=0"
 
 
 def test_saved_job_loads_back_as_essential():

@@ -59,13 +59,26 @@ def tuning_params(settings: SVTAV1Settings, defaults: SVTAV1Settings) -> list[st
     return params
 
 
+def scene_detection_on(settings: SVTAV1Settings) -> bool:
+    """Whether to send scene detection on: never in two-pass bitrate mode.
+
+    SVT-AV1's second pass gives each key frame the first-pass bits of the next keyint + 1 frames as its group's
+    share, even when the next key frame comes sooner (pass2_strategy.c, set_kf_interval_variables). Key frames at
+    scene cuts make those windows overlap, so the budget of the whole video runs out early (at 57 of 105 minutes
+    in a 4K film with a key frame every 84 frames) and every later frame is encoded at about the highest QP: the
+    encode undershoots its bitrate (566 kbps of 920).
+    """
+    two_pass_bitrate = bool(settings.bitrate) and not settings.single_pass and not settings.lossless
+    return settings.scene_detection and not two_pass_bitrate
+
+
 @reusables.log_exception("fastflix", show_traceback=True)
 def build(fastflix: FastFlix):
     settings: SVTAV1Settings = fastflix.current_video.video_settings.video_encoder_settings
     layout_params = [
         f"tile-columns={settings.tile_columns}",
         f"tile-rows={settings.tile_rows}",
-        f"scd={1 if settings.scene_detection else 0}",
+        f"scd={1 if scene_detection_on(settings) else 0}",
     ]
     return build_svtav1(fastflix, settings, SVTAV1Settings(), layout_params)
 

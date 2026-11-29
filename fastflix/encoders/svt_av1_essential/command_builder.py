@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 import reusables
 
-from fastflix.encoders.svt_av1.command_builder import build_svtav1
+from fastflix.encoders.svt_av1.command_builder import build_svtav1, scene_detection_on
 from fastflix.models.encode import SVTAV1EssentialSettings
 from fastflix.models.fastflix import FastFlix
 
@@ -48,8 +48,9 @@ def layout_params(settings: SVTAV1EssentialSettings) -> list[str]:
         columns = "0" if settings.tile_columns == "auto" else settings.tile_columns
         rows = "0" if settings.tile_rows == "auto" else settings.tile_rows
         params.extend(["auto-tiling=0", f"tile-columns={columns}", f"tile-rows={rows}"])
-    if settings.scene_detection != LIBRARY_DEFAULTS.scene_detection:
-        params.append(f"scd={1 if settings.scene_detection else 0}")
+    scene_detection = scene_detection_on(settings)
+    if scene_detection != LIBRARY_DEFAULTS.scene_detection:
+        params.append(f"scd={1 if scene_detection else 0}")
     return params
 
 
