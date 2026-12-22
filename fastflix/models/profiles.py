@@ -15,6 +15,7 @@ from fastflix.models.encode import (
     FFmpegAV1NVENCSettings,
     SVTAV1Settings,
     SVTAV1EssentialSettings,
+    SVTAV2Settings,
     VP9Settings,
     WebPSettings,
     rav1eSettings,
@@ -212,6 +213,7 @@ class Profile(BaseModel):
     rav1e: Optional[rav1eSettings] = None
     svt_av1: Optional[SVTAV1Settings] = None
     svt_av1_essential: Optional[SVTAV1EssentialSettings] = None
+    svt_av2: Optional[SVTAV2Settings] = None
     svt_av1_avif: Optional[SVTAVIFSettings] = None
     vp9: Optional[VP9Settings] = None
     aom_av1: Optional[AOMAV1Settings] = None

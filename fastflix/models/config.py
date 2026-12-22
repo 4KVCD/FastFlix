@@ -237,6 +237,8 @@ class Config(BaseModel):
     vvc_ffmpeg: Path | None = None
     # An FFmpeg built with SVT-AV1-Essential; the "AV1 (SVT-AV1 Essential)" encoder is listed only when it is set
     svt_av1_essential_ffmpeg: Path | None = None
+    # An FFmpeg built with SVT-AV2 (libsvtav2); the "AV2 (SVT-AV2)" encoder is listed only when it is set
+    svt_av2_ffmpeg: Path | None = None
     hdr10plus_parser: Path | None = Field(default_factory=find_hdr10plus_tool)
     nvencc: Path | None = Field(default_factory=lambda: find_rigaya_encoder("NVEncC"))
     vceencc: Path | None = Field(default_factory=lambda: find_rigaya_encoder("VCEEncC"))
@@ -450,6 +452,7 @@ class Config(BaseModel):
             "gifski",
             "vvc_ffmpeg",
             "svt_av1_essential_ffmpeg",
+            "svt_av2_ffmpeg",
         )
         for key, value in data.items():
             if key == "profiles":

@@ -97,6 +97,7 @@ def init_encoders(app: FastFlixApp, **_):
     from fastflix.encoders.rav1e import main as rav1e_plugin
     from fastflix.encoders.svt_av1 import main as svt_av1_plugin
     from fastflix.encoders.svt_av1_essential import main as svt_av1_essential_plugin
+    from fastflix.encoders.svt_av2 import main as svt_av2_plugin
     from fastflix.encoders.vp9 import main as vp9_plugin
     from fastflix.encoders.webp import main as webp_plugin
     from fastflix.encoders.qsvencc_hevc import main as qsvencc_plugin
@@ -144,6 +145,10 @@ def init_encoders(app: FastFlixApp, **_):
     # Essential-only parameters would make the normal FFmpeg's mainline SVT-AV1 fail, so it needs its own FFmpeg
     if DEVMODE or app.fastflix.config.svt_av1_essential_ffmpeg:
         encoders.insert(encoders.index(svt_av1_plugin) + 1, svt_av1_essential_plugin)
+
+    # No FFmpeg release has SVT-AV2 yet, so it needs its own FFmpeg
+    if DEVMODE or app.fastflix.config.svt_av2_ffmpeg:
+        encoders.insert(encoders.index(svt_av1_avif_plugin), svt_av2_plugin)
 
     if DEVMODE or app.fastflix.config.gifski:
         encoders.insert(encoders.index(gif_plugin) + 1, gifski_plugin)

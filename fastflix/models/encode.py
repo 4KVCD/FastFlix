@@ -748,6 +748,32 @@ class SVTAV1EssentialSettings(SVTAV1Settings):
     single_pass: bool = True
 
 
+class SVTAV2Settings(EncoderSettings):
+    """SVT-AV2 (github.com/AOMediaCodec/SVT-AV2) through an FFmpeg built with it.
+
+    Every default is the library's own. What the library does not support yet (film grain, lossless, quantization
+    matrices, key frames at scene cuts, HDR metadata in the stream) is not here.
+    """
+
+    name: Literal["AV2 (SVT-AV2)"] = "AV2 (SVT-AV2)"
+    speed: str = "5"  # -2 to 5, the fastest
+    tune: str = "1"  # 0=VQ, 1=PSNR, 2=SSIM, 4=MS-SSIM, 5=VMAF; bitrate mode takes only 0 and 1
+    tile_columns: str = "0"
+    tile_rows: str = "0"
+    sharpness: str = "0"  # -7 to 7
+    fast_decode: str = "0"  # 0=off, 1=level 1, 2=level 2
+    enable_tf: str = "1"  # 0=off, 1=on, 2=adaptive
+    startup_mg_size: str = "0"  # 0=off, 2-4, CRF only
+    enable_variance_boost: bool = False
+    variance_boost_strength: str = "2"  # 1-4
+    variance_octile: str = "5"  # 1-8
+    qp: Optional[Union[int, float]] = 140  # 1-255, the same scale for 8-bit and 10-bit
+    qp_mode: str = "crf"
+    bitrate: Optional[str] = None
+    single_pass: bool = False  # bitrate mode only, CRF is always one pass
+    svtav2_params: list[str] = Field(default_factory=list)
+
+
 class SVTAVIFSettings(EncoderSettings):
     name: str = "AVIF (SVT AV1)"
     single_pass: bool = True
@@ -959,6 +985,7 @@ setting_types = {
     "rav1e": rav1eSettings,
     "svt_av1": SVTAV1Settings,
     "svt_av1_essential": SVTAV1EssentialSettings,
+    "svt_av2": SVTAV2Settings,
     "vp9": VP9Settings,
     "aom_av1": AOMAV1Settings,
     "gif": GIFSettings,
