@@ -5,6 +5,7 @@ import shlex
 
 import reusables
 
+from fastflix.encoders.common.chunking import chunked_command, chunking_active
 from fastflix.encoders.common.helpers import Command, generate_all, generate_color_details, null
 from fastflix.models.encode import SVTAV2Settings
 from fastflix.models.fastflix import FastFlix
@@ -14,6 +15,9 @@ LIBRARY_DEFAULTS = SVTAV2Settings()
 
 # The tunes bitrate mode takes (visual quality and PSNR): the library refuses the others outside CRF
 BITRATE_TUNES = ("0", "1")
+
+# The library writes a frame that only shows an earlier coded one into the packet of the frame before it
+FRAMES_PER_PACKET = 2
 
 
 def svtav2_params(settings: SVTAV2Settings) -> list[str]:
@@ -52,12 +56,19 @@ def build(fastflix: FastFlix):
         beginning.extend(["-svtav2-params", ":".join(params)])
 
     extra = shlex.split(settings.extra) if settings.extra else []
+    chunked = chunking_active(fastflix, int(settings.chunks), constant_quality=not settings.bitrate)
 
     if not settings.bitrate:
         # Whole numbers only, and FFmpeg's wrapper takes 0 as "not set"
         q_index = max(1, min(255, round(settings.qp)))
-        command = beginning + [f"-{settings.qp_mode}", str(q_index)] + extra + ending
-        return [Command(command=command, name=settings.qp_mode.upper(), exe="ffmpeg")]
+        encode_args = [f"-{settings.qp_mode}", str(q_index)] + extra
+        if chunked:
+            return [
+                chunked_command(
+                    fastflix, beginning, encode_args, ending, int(settings.chunks), frames_per_packet=FRAMES_PER_PACKET
+                )
+            ]
+        return [Command(command=beginning + encode_args + ending, name=settings.qp_mode.upper(), exe="ffmpeg")]
 
     beginning.extend(["-b:v", settings.bitrate])
     if settings.single_pass:

@@ -3,6 +3,7 @@ import functools
 from pathlib import Path
 from unittest import mock
 
+from fastflix.encoders.common import chunked
 from fastflix.encoders.svt_av2.command_builder import build
 from fastflix.models.encode import SVTAV2Settings
 from fastflix.models.video import VideoSettings
@@ -20,11 +21,11 @@ def _fastflix():
     return fastflix
 
 
-def _commands(**settings):
+def _commands(beginning=("ffmpeg", "-y", "-i", "input.mkv"), **settings):
     fastflix = _fastflix()
     fastflix.current_video.video_settings.video_encoder_settings = SVTAV2Settings(**settings)
     with mock.patch("fastflix.encoders.svt_av2.command_builder.generate_all") as mock_gen:
-        mock_gen.return_value = (["ffmpeg", "-y", "-i", "input.mkv"], ["output.mkv"], ["-r", "24"])
+        mock_gen.return_value = (list(beginning), ["output.mkv"], ["-r", "24"])
         return [command.command for command in build(fastflix)]
 
 
@@ -68,3 +69,18 @@ def test_saved_job_loads_back_as_svt_av2():
     data = VideoSettings(video_encoder_settings=SVTAV2Settings(speed="3")).model_dump()
     restored = VideoSettings.model_validate(data).video_encoder_settings
     assert type(restored) is SVTAV2Settings and restored.speed == "3"
+
+
+def test_chunks_run_the_shared_driver_in_crf_mode_only():
+    fastflix = _fastflix()
+    begin = ["ffmpeg", "-y", "-i", "input.mkv", "-map", "0:0", "-c:v", "libsvtav2"]
+    output = mock.patch.object(fastflix.current_video.video_settings, "output_path", Path("output.mkv"))
+    with mock.patch("fastflix.encoders.common.chunking.find_mkvmerge", return_value="mkvmerge"), output:
+        (command,) = _commands(beginning=begin, chunks="6", qp=130)
+        plan = chunked.decode_plan(command[2])
+        assert command[1].endswith("chunked.py") and plan["frames_per_packet"] == 2
+        assert plan["chunks"] == 6 and plan["ffmpeg"] == str(AV2_FFMPEG)
+        assert _value(plan["encode_args"], "-crf") == "130" and _value(plan["encode_args"], "-c:v") == "libsvtav2"
+        encoder = chunked.chunk_command(plan, None, None, 0, "part.mkv")
+        assert "-threads" not in encoder and _value(encoder, "-stats_enc_pre:v") == "part.frames"
+        assert len(_commands(beginning=begin, chunks="6", qp=None, bitrate="900k")) == 2

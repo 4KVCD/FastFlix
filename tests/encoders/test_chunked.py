@@ -2,10 +2,10 @@
 from pathlib import Path
 from unittest import mock
 
-from pytest import approx
+from pytest import approx, raises
 
+from fastflix.encoders.common import chunked
 from fastflix.encoders.common.helpers import Command
-from fastflix.encoders.vvc import chunked
 from fastflix.encoders.vvc.command_builder import build
 from fastflix.models.encode import VVCSettings
 from fastflix.models.video import VideoSettings
@@ -30,7 +30,7 @@ def _build(**kwargs):
     fastflix.config.vvc_ffmpeg = None
     with (
         mock.patch("fastflix.encoders.vvc.command_builder.generate_all") as generate_all,
-        mock.patch("fastflix.encoders.vvc.command_builder.find_mkvmerge", return_value="mkvmerge"),
+        mock.patch("fastflix.encoders.common.chunking.find_mkvmerge", return_value="mkvmerge"),
     ):
         generate_all.return_value = (list(BEGINNING), list(ENDING), [])
         return build(fastflix)
@@ -225,7 +225,7 @@ class _FakeEncoder:
 
     script = []  # per encoder started: (polls until exit or None, frames)
 
-    def __init__(self, command, error_file):
+    def __init__(self, command, error_file, frame_duration=None):
         self.left, frames = _FakeEncoder.script.pop(0)
         self.code = None
         self.number = {"frame": frames, "total_size": 0}.get
@@ -363,3 +363,64 @@ def test_side_file_whose_audio_ended_early_is_made_again(tmp_path):
 def test_join_check_finds_a_lost_and_a_doubled_frame():
     assert chunked.join_problems([0.0, 0.04, 0.08], 0.04) == []
     assert len(chunked.join_problems([0.0, 0.04, 0.12, 0.125], 0.04)) == 2
+
+
+# ---- Packets that hold two frames (SVT-AV2) ----
+
+
+def _packet_times(numbers, frame_duration):
+    """Packet times as Matroska stores them, in whole milliseconds."""
+    return [round(number * frame_duration, 3) for number in numbers]
+
+
+def test_frames_of_a_whole_film_are_counted_from_two_frame_packets():
+    # 0 1 3 5 ... as SVT-AV2 writes them, two hours, with the source's pace measured slightly wrong
+    numbers = [0, *range(1, 170_000, 2)]
+    times = _packet_times(numbers, 1001 / 24000)
+    assert chunked.frames_before_last(times, 1001 / 24000 * 1.0002) == numbers[-1]
+
+
+def test_a_part_after_a_two_frame_packet_starts_one_frame_later(tmp_path):
+    plan = {"mkvmerge": "mkvmerge", "ffprobe": "ffprobe", "frames_per_packet": 2}
+    packets = [(pts, False) for pts in _packet_times([0, 1, 3, 5], 1 / 24)]
+    with mock.patch.object(chunked, "packet_list", return_value=packets):
+        assert [chunked.last_packet_frames(plan, "part.mkv", frames, 1 / 24) for frames in (6, 7)] == [1, 2]
+        with raises(chunked.PartError):  # frames missing from the file
+            chunked.last_packet_frames(plan, "part.mkv", 8, 1 / 24)
+        job = (0, chunked.part_path(tmp_path, 0, 0), None, None)
+        for frames, whole in ((8, False), (7, True)):  # a miscounted part gets no marker: its end is encoded again
+            chunked.given_frames_path(job[1]).write_text("0\n" * frames)
+            with mock.patch.object(chunked, "log"):
+                assert chunked.write_marker(plan, mock.Mock(), job, (0.0, None), 1 / 24) is whole
+            assert chunked.marker_path(job[1]).exists() is whole
+    delays = chunked.join_delays([1, 2, 1], 1 / 24)
+    command = chunked.join_command(plan, ["a.mkv", "b.mkv", "c.mkv"], "video.mkv", delays)
+    assert command[4:] == ["a.mkv", "+", "b.mkv", "+", "--sync", "0:42", "c.mkv"]
+
+
+def test_salvage_counts_the_frame_without_a_packet_before_the_keyframe(tmp_path):
+    # a GOP of 33 frames: its last, 32, is in the packet of 31; the encoder was killed in the second GOP
+    numbers = [0, *range(1, 33, 2), 33, 34, 36]
+    packets = [(pts, number in (0, 33)) for pts, number in zip(_packet_times(numbers, 1 / 24), numbers)]
+    part = tmp_path / "chunk_000_part_00.mkv"
+
+    def cut(name, command, warning_exit_code=None):
+        Path(command[3]).write_bytes(b"kept")
+        assert command[-2] == "parts-frames:-17"  # mkvmerge counts packets
+        return True
+
+    with (
+        mock.patch.object(chunked, "packet_list", side_effect=[packets, packets[:17]]),
+        mock.patch.object(chunked, "run_step", side_effect=cut),
+    ):
+        plan = {"mkvmerge": "mkvmerge", "ffprobe": "ffprobe", "frames_per_packet": 2}
+        frames, last_frame = chunked.salvage(plan, part, 1 / 24)
+    assert frames == 33 and last_frame == approx(32 / 24, abs=0.001)
+
+
+def test_progress_of_a_two_frame_packet_encoder_counts_frames():
+    encoder = chunked.ChunkEncoder.__new__(chunked.ChunkEncoder)
+    encoder.values, encoder.frame_duration = {"frame": "51", "out_time_us": "4166667"}, 1 / 24
+    assert encoder.number("frame") == 100
+    encoder.frame_duration = None
+    assert encoder.number("frame") == 51

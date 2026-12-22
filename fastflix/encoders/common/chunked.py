@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Chunked VVC encoding: the video is split at scene cuts into chunks that are encoded at the same time, each with a
-few threads (VVenC scales poorly past a few threads), then joined and muxed with the source's audio and subtitles.
+"""Chunked encoding (VVC, AV2): the video is split at scene cuts into chunks that are encoded at the same time (VVenC
+and SVT-AV2 use only a few threads well), then joined and muxed with the source's audio and subtitles.
 
-Run by FastFlix's queue worker as one command: ``python chunked.py <plan>`` (plan from command_builder, JSON in
+Run by FastFlix's queue worker as one command: ``python chunked.py <plan>`` (plan from chunking.py, JSON in
 base64, see encode_plan). Cancel and pause act on the whole process tree, so they reach every chunk encoder. Progress
 is printed as FFmpeg-style "frame=" lines, which FastFlix's status panel reads.
 
@@ -10,6 +10,10 @@ Frame exactness: every chunk is cut in the filter graph by source PTS (trim, sta
 input timestamps kept absolute (-copyts), at split times halfway between two frames, so each source frame goes to
 exactly one chunk. Each chunk starts at PTS 0; mkvmerge appends the chunks (FFmpeg 9 loses VVC timestamps when it
 stream-copies Matroska), and a check of the joined video's frame times catches any lost or doubled frame.
+
+Frames and packets: every VVC packet is one frame. An SVT-AV2 packet can hold two: a coded frame and, right after it,
+one coded earlier that is only now shown. plan["frames_per_packet"] is the most a packet can hold (missing: 1). Above
+1, frames are counted from the packet times, and those of a part's last packet from the frames its encoder was given.
 
 Resume: the work folder is named after the source, range, encoder options and FFmpeg build, so a job run again after
 a crash or cancel finds it. Each chunk is encoded in parts that are never overwritten; a finished part gets a marker.
@@ -207,13 +211,26 @@ def trimmed_video_args(plan, trim_start, trim_end):
     return args
 
 
+def frames_per_packet(plan):
+    return plan.get("frames_per_packet", 1)
+
+
+def given_frames_path(part):
+    """The file with a line for each frame a part's encoder was given (see chunk_command)."""
+    return Path(part).with_suffix(".frames")
+
+
 def chunk_command(plan, trim_start, trim_end, start_offset, output):
     command = [plan["ffmpeg"], "-hide_banner", "-nostdin", "-y", "-copyts"]
     if trim_start is not None:
         command += ["-ss", seek_arg(trim_start, start_offset)]
     command += ["-i", plan["source"]]
     command += trimmed_video_args(plan, trim_start, trim_end)
-    command += plan["encode_args"] + ["-threads", str(plan["threads"])]
+    command += plan["encode_args"]
+    if plan["threads"]:
+        command += ["-threads", str(plan["threads"])]
+    if frames_per_packet(plan) > 1:
+        command += ["-stats_enc_pre:v", str(given_frames_path(output)), "-stats_enc_pre_fmt:v", "{n}"]
     command += ["-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
     command += ["-cluster_time_limit", str(CLUSTER_TIME_LIMIT_MS)]
     command += ["-nostats", "-progress", "pipe:1", str(output)]
@@ -221,10 +238,14 @@ def chunk_command(plan, trim_start, trim_end, start_offset, output):
 
 
 class ChunkEncoder:
-    """One chunk's FFmpeg, its -progress values read on a thread, its stderr kept in a file for errors."""
+    """One chunk's FFmpeg, its -progress values read on a thread, its stderr kept in a file for errors.
 
-    def __init__(self, command, error_file):
+    frame_duration: given when a packet can hold several frames. FFmpeg's "frame" counts packets, so the frames so far
+    are then taken from the encoded time (a frame or two off, for the progress and the time left only)."""
+
+    def __init__(self, command, error_file, frame_duration=None):
         self.error_file = error_file
+        self.frame_duration = frame_duration
         self.values = {}
         with open(error_file, "w") as errors:
             self.process = psutil.Popen(
@@ -245,6 +266,8 @@ class ChunkEncoder:
             self.values[key] = value
 
     def number(self, key):
+        if key == "frame" and self.frame_duration:
+            return max(round(self.number("out_time_us") / 1e6 / self.frame_duration), 0)
         try:
             return float(self.values.get(key, 0) or 0)
         except ValueError:
@@ -318,8 +341,10 @@ def part_shortfall(plan, job, part_range, frame_duration):
 
 
 def write_marker(plan, encoder, job, part_range, frame_duration):
-    """The finished part's marker, its frame count the encoder's last progress block. A part that ended early gets
-    none (False): resume salvages it and the chunk goes on from its last usable keyframe, as after a kill."""
+    """The finished part's marker with its frame count: the encoder's last progress block, or, when a packet can hold
+    several frames, the frames the encoder was given (chunk_command writes them down). A part that ended early, or whose
+    packets do not add up to its frames, gets none (False): resume salvages it and the chunk goes on from its last
+    usable keyframe, as after a kill."""
     chunk, output, trim_start, _ = job
     encoder.reader.join(timeout=5)
     missing = part_shortfall(plan, job, part_range, frame_duration)
@@ -329,7 +354,16 @@ def write_marker(plan, encoder, job, part_range, frame_duration):
             f"read?); it is continued from there"
         )
         return False
-    frames = int(encoder.number("frame"))
+    if frames_per_packet(plan) > 1:
+        with open(given_frames_path(output)) as given:
+            frames = sum(1 for _ in given)
+        try:
+            last_packet_frames(plan, output, frames, frame_duration)
+        except PartError as error:  # without a marker only its end is encoded again, not hours later the whole job
+            log(f"Chunked encode: chunk {chunk + 1}: {error}; it is continued from its last usable keyframe")
+            return False
+    else:
+        frames = int(encoder.number("frame"))
     write_json(marker_path(output), {"frames": frames, "complete": True, "trim_start": trim_start})
     return True
 
@@ -348,8 +382,8 @@ def encode_parts(
     side=None,
 ):
     """Encodes the next part of each given chunk at once; jobs: (chunk, part path, trim start, trim end). Each
-    finished part gets its marker unless it ended early (write_marker; part_range: see part_shortfall). Returns
-    ("done", None), ("failed", None) or ("resplit", chunk). side: the SideFile being written alongside (None: none),
+    finished part gets its marker unless its end is missing or wrong (write_marker; part_range: see part_shortfall).
+    Returns ("done", None), ("failed", None) or ("resplit", chunk). side: the SideFile being written alongside (None: none),
     watched with the encoders and counted in the progress line.
 
     tail_range (the range's first and last time, None: no re-split) lets the last encoder still running be judged
@@ -357,10 +391,11 @@ def encode_parts(
     it is stopped and its rest is to be split over plan["chunks"] chunks, so the end of the job does not wait for
     one encoder on a few threads while the rest of the CPU idles."""
     encoders = []
+    duration_for_frames = frame_duration if frames_per_packet(plan) > 1 else None
     for chunk, output, trim_start, trim_end in jobs:
         command = chunk_command(plan, trim_start, trim_end, start_offset, output)
         log(f"Chunk {chunk + 1}/{chunk_count}: {subprocess.list2cmdline(command)}")
-        encoders.append(ChunkEncoder(command, output.with_suffix(".log")))
+        encoders.append(ChunkEncoder(command, output.with_suffix(".log"), duration_for_frames))
     side_processes = side.running() if side else []
     record_processes(work_dir, [e.process for e in encoders] + side_processes)
 
@@ -506,10 +541,27 @@ def packet_list(ffprobe, path):
     return packets
 
 
-def salvage_cut(packets, frame_duration):
+def frames_before_last(times, frame_duration):
+    """How many frames are shown from the first of these sorted packet times up to, not including, the last. Every
+    step is rounded on its own: the times are whole milliseconds and frame_duration is an average, so the last time
+    divided by it would be many frames off after an hour."""
+    return sum(round((after - before) / frame_duration) for before, after in zip(times, times[1:]))
+
+
+def last_packet_frames(plan, part, frames, frame_duration):
+    """How many of a part's frames its last packet holds."""
+    times = sorted(pts for pts, _ in packet_list(plan["ffprobe"], part))
+    held = frames - frames_before_last(times, frame_duration)
+    if not times or not 1 <= held <= frames_per_packet(plan):
+        raise PartError(f"the {len(times)} packets of {Path(part).name} do not add up to its {frames} frames")
+    return held
+
+
+def salvage_cut(packets, frame_duration, packet_frames=1):
     """How many packets, in decode order, to keep of a part a killed encoder left: all before the last keyframe whose
     earlier packets are a whole run of frames from the first, without a gap, and shown before every later packet.
-    That keyframe's leading pictures (shown before it, coded after it) then go to the part encoded next. 0: none."""
+    That keyframe's leading pictures (shown before it, coded after it) then go to the part encoded next. 0: none.
+    packet_frames: the most frames a packet can hold."""
     if not packets:
         return 0
     first = min(pts for pts, _ in packets)
@@ -518,7 +570,7 @@ def salvage_cut(packets, frame_duration):
             continue
         kept = sorted(pts for pts, _ in packets[:index])
         later = min(pts for pts, _ in packets[index:])
-        if kept[0] == first and later > kept[-1] and not join_problems(kept, frame_duration):
+        if kept[0] == first and later > kept[-1] and not join_problems(kept, frame_duration, packet_frames):
             return index
     return 0
 
@@ -527,21 +579,27 @@ def salvage(plan, part, frame_duration):
     """Keeps the frames before the last usable keyframe of a killed encoder's part, checked; returns (frames, PTS of
     the last kept frame) or None, and then the part is deleted."""
     packets = packet_list(plan["ffprobe"], part)
-    count = salvage_cut(packets, frame_duration)
+    packet_frames = frames_per_packet(plan)
+    count = salvage_cut(packets, frame_duration, packet_frames)
     kept = part.with_name(part.stem + "_kept.mkv")
     if count:
         expected = sorted(pts for pts, _ in packets[:count])
         cut = [plan["mkvmerge"], "-q", "-o", str(kept), "--split", f"parts-frames:-{count}", str(part)]
-        if run_step(f"keeping the first {count} frames of {part.name}", cut, MKVMERGE_WARNING):
+        if run_step(f"keeping the first {count} packets of {part.name}", cut, MKVMERGE_WARNING):
             result = sorted(pts for pts, _ in packet_list(plan["ffprobe"], kept))
             if (
                 len(result) == count
                 and abs(result[0] - expected[0]) < TIME_TOLERANCE
                 and abs(result[-1] - expected[-1]) < TIME_TOLERANCE
-                and not join_problems(result, frame_duration)
+                and not join_problems(result, frame_duration, packet_frames)
             ):
                 os.replace(kept, part)
-                return count, result[-1] - result[0]
+                if packet_frames == 1:
+                    return count, result[-1] - result[0]
+                # The last kept frame may have no packet of its own: it is the one before the keyframe cut at
+                keyframe = packets[count][0]
+                frames = frames_before_last([*expected, keyframe], frame_duration)
+                return frames, keyframe - frame_duration - expected[0]
             log(f"Chunked encode: the kept frames of {part.name} did not check out, the part is encoded again")
     kept.unlink(missing_ok=True)
     part.unlink(missing_ok=True)
@@ -589,6 +647,10 @@ def resume_chunk(plan, work_dir, chunk, chunk_start, chunk_end, start_offset, fr
 
 class ResumeError(Exception):
     pass
+
+
+class PartError(Exception):
+    """A part's packets and frames do not add up."""
 
 
 # ---- Joining ----
@@ -747,19 +809,28 @@ def without_video_stream(args):
     return shifted
 
 
-def join_and_mux(plan, outputs, work_dir, side):
+def join_and_mux(plan, outputs, delays, work_dir, side):
     """FFmpeg cannot stream-copy VVC between Matroska files without losing timestamps (FFmpeg 9), so mkvmerge appends
     the chunks and puts the video and the finished side file (SideFile) together."""
     video = work_dir / "video.mkv"
-    if not run_step("joining the chunks", join_command(plan, outputs, video), MKVMERGE_WARNING):
+    if not run_step("joining the chunks", join_command(plan, outputs, video, delays), MKVMERGE_WARNING):
         return False
     return run_step("muxing", mux_command(plan, video, side.path), MKVMERGE_WARNING)
 
 
-def join_command(plan, parts, video):
-    """mkvmerge appending the chunks' parts in video order into one video file."""
-    appended = [part for output in parts for part in ("+", str(output))][1:]
-    return [plan["mkvmerge"], "-q", "-o", str(video), *appended]
+def join_delays(held, frame_duration):
+    """Whole milliseconds to delay each part by. mkvmerge starts a part one frame after the last packet of the part
+    before it, which is too early when that packet holds more frames. held: last_packet_frames of each part, in video
+    order."""
+    return [0] + [round((frames - 1) * frame_duration * 1000) for frames in held[:-1]]
+
+
+def join_command(plan, parts, video, delays=None):
+    """mkvmerge appending the chunks' parts in video order into one video file; delays: see join_delays."""
+    appended = []
+    for part, delay in zip(parts, delays or [0] * len(parts)):
+        appended += ["+", *(["--sync", f"0:{delay}"] if delay else []), str(part)]
+    return [plan["mkvmerge"], "-q", "-o", str(video), *appended[1:]]
 
 
 def mux_command(plan, video, side_path):
@@ -775,7 +846,8 @@ def preview_steps(plan):
     chunks = plan["chunks"]
     parts = [work_dir / f"chunk_<{n}>_part_<k>.mkv" for n in (1, chunks)]
     encoder = chunk_command(plan, "<chunk start>", "<chunk end>", 0, work_dir / "chunk_<n>_part_<k>.mkv")
-    steps = [[f"Each of the {chunks} chunk encoders ({plan['threads']} threads), on its part of the video", encoder]]
+    threads = f" ({plan['threads']} threads)" if plan["threads"] else ""
+    steps = [[f"Each of the {chunks} chunk encoders{threads}, on its part of the video", encoder]]
     side = side_command(plan, work_dir / SIDE_FILE_NAME)
     if side is not None:
         steps.append(["Audio, subtitles and chapters, alongside the chunk encoders", side])
@@ -785,26 +857,30 @@ def preview_steps(plan):
     return steps
 
 
-def join_problems(frame_times_out, frame_duration):
-    """Gaps (a lost frame) or overlaps (a doubled frame) in the joined video's frame times."""
+def join_problems(frame_times_out, frame_duration, packet_frames=1):
+    """Gaps (a lost frame) or overlaps (a doubled frame) in the joined video's frame times. packet_frames: the most
+    frames a packet can hold, so the most between two packet times."""
     problems = []
     for before, after in zip(frame_times_out, frame_times_out[1:]):
         step = after - before
-        if step < frame_duration * 0.5 or step > frame_duration * 1.5:
+        if step < frame_duration * 0.5 or step > frame_duration * (packet_frames + 0.5):
             problems.append(f"{before:.3f} s -> {after:.3f} s")
     return problems
 
 
-def check_output(plan, output, frame_duration, expected_frames):
-    """Every frame once, at the source's pace: as many distinct frame times as frames, no gap or overlap."""
+def check_output(plan, output, frame_duration, expected_frames, last_held):
+    """Every frame once, at the source's pace: as many distinct frame times as frames, no gap or overlap. last_held:
+    the frames the last packet holds."""
     times = frame_times(plan["ffprobe"], output, 0, 10**9)
-    problems = join_problems(times, frame_duration)
-    if len(times) != expected_frames:
-        problems.insert(0, f"{len(times)} distinct frame times for {expected_frames} encoded frames")
+    packet_frames = frames_per_packet(plan)
+    problems = join_problems(times, frame_duration, packet_frames)
+    frames = len(times) if packet_frames == 1 else frames_before_last(times, frame_duration) + last_held
+    if frames != expected_frames:
+        problems.insert(0, f"{frames} distinct frame times for {expected_frames} encoded frames")
     if problems:
         log(f"Chunked encode: the joined video has gaps or doubled frames: {', '.join(problems[:10])}")
         return False
-    log(f"Chunked encode: joined video checked, {len(times)} frames, no gaps or doubled frames")
+    log(f"Chunked encode: joined video checked, {frames} frames, no gaps or doubled frames")
     return True
 
 
@@ -822,6 +898,9 @@ def run(plan):
     log(f"Chunked encode: work folder {work_dir} (kept after a cancel or crash: running the job again resumes it)")
     try:
         return run_locked(plan, work_dir)
+    except PartError as error:
+        log(f"Chunked encode: {error}; delete {work_dir} to start over")
+        return 1
     except ResumeError as error:
         log(f"Chunked encode: cannot resume: {error}; delete {work_dir} to start over")
         return 1
@@ -982,10 +1061,13 @@ def encode_and_join(plan, work_dir, side, start_offset, range_times, part_range,
     size = sum(part.stat().st_size for parts in done for part, _ in parts)
     if not wait_for_side_file(side, frame_duration, frames, size):
         return 1
-    outputs = [part for chunk in join_order(state["ranges"]) for part, _ in done[chunk]]
-    if not join_and_mux(plan, outputs, work_dir, side):
+    parts = [part for chunk in join_order(state["ranges"]) for part in done[chunk]]
+    held = [1] * len(parts)
+    if frames_per_packet(plan) > 1:
+        held = [last_packet_frames(plan, path, part_frames, frame_duration) for path, part_frames in parts]
+    if not join_and_mux(plan, [path for path, _ in parts], join_delays(held, frame_duration), work_dir, side):
         return 1
-    if not check_output(plan, plan["output"], frame_duration, frames):
+    if not check_output(plan, plan["output"], frame_duration, frames, held[-1]):
         return 1
     shutil.rmtree(work_dir, ignore_errors=True)
     return 0

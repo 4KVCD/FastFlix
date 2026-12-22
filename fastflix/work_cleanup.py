@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Deletes the temporary folders FastFlix leaves in its work path, when it closes and when it starts (after a kill).
 
-Kept: the folders of queued jobs that are not complete (so a stopped job, chunked VVC included, resumes when run
+Kept: the folders of queued jobs that are not complete (so a stopped job, chunked ones included, resumes when run
 again), and folders owned by a FastFlix that is still running (another window, or an encode left running by
 "Close GUI Only").
 """
@@ -17,8 +17,8 @@ import psutil
 logger = logging.getLogger("fastflix")
 
 OWNER_FILE = "owner.json"  # in each temp_* folder: the FastFlix process that runs its encodes
-CHUNKED_JOB_FILE = "job.json"  # in each chunked VVC work folder: the job's output file
-CHUNKED_LOCK_FILE = "lock.json"  # in each chunked VVC work folder while its driver runs
+CHUNKED_JOB_FILE = "job.json"  # in each chunked job's work folder: the job's output file
+CHUNKED_LOCK_FILE = "lock.json"  # in each chunked job's work folder while its driver runs
 
 
 def owner_process():

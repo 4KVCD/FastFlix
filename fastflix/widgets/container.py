@@ -659,7 +659,7 @@ class Container(QtWidgets.QMainWindow):
                 error_message(t("Could not locate the downloaded HDR10+ tool"))
 
     def clean_temp_folders(self):
-        """Delete the temp and chunked VVC folders no unfinished queued job needs (they resume from them)."""
+        """Delete the temp and chunk folders no unfinished queued job needs (they resume from them)."""
         try:
             unfinished = [video for video in self.app.fastflix.conversion_list if not video.status.complete]
             clean_work_path(

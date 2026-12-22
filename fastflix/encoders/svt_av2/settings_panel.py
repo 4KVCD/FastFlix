@@ -40,6 +40,7 @@ class SVT_AV2(SettingPanel):
         grid.addLayout(self.init_max_mux(), 5, 0, 1, 2)
         grid.addLayout(self.init_qp_mode(), 6, 0, 1, 2)
         grid.addLayout(self.init_single_pass(), 7, 0, 1, 2)
+        grid.addLayout(self.init_chunks(), 8, 0, 1, 2)
 
         grid.addLayout(self.init_modes(), 0, 2, 3, 4)
         grid.addLayout(self.init_sharpness(), 3, 2, 1, 4)
@@ -119,6 +120,21 @@ class SVT_AV2(SettingPanel):
             widget_name="single_pass",
             tooltip="Off: two passes in bitrate mode (CRF is always one pass)",
             opt="single_pass",
+        )
+
+    def init_chunks(self):
+        return self._add_combo_box(
+            label="Chunks",
+            widget_name="chunks",
+            options=["0 - Off", "2", "3", "4", "6", "8"],
+            tooltip="Chunked encoding: the video is split at the scene cuts nearest to even split points, the chunks are\n"
+            "encoded at the same time by this many encoders, then joined into one file with the audio and subtitles.\n"
+            "One encoder uses only about 3 CPU cores, so 6 chunks suit a 24-thread CPU.\n"
+            "Each encoder needs its own RAM: about 2.5 GB at 1080p, 7 to 9 GB at 4K.\n"
+            "CRF/QP and MKV output only, and MKVToolNix (mkvmerge) must be installed; not with burned-in\n"
+            "subtitles, reverse, a frame rate change, a concatenated or AV2 source or in the packaged FastFlix\n"
+            "(then one encoder is used and the log says why).",
+            opt="chunks",
         )
 
     def init_sharpness(self):
@@ -227,6 +243,7 @@ class SVT_AV2(SettingPanel):
             max_muxing_queue_size=self.widgets.max_mux.currentText(),
             qp_mode=value("qp_mode"),
             single_pass=self.widgets.single_pass.isChecked(),
+            chunks=value("chunks"),
             sharpness=value("sharpness"),
             fast_decode=value("fast_decode"),
             enable_tf=value("enable_tf"),

@@ -771,6 +771,7 @@ class SVTAV2Settings(EncoderSettings):
     qp_mode: str = "crf"
     bitrate: Optional[str] = None
     single_pass: bool = False  # bitrate mode only, CRF is always one pass
+    chunks: str = "0"  # chunked encoding: this many encoders at once on scene-cut chunks (0: one encoder), CRF only
     svtav2_params: list[str] = Field(default_factory=list)
 
 
