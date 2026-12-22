@@ -518,8 +518,13 @@ class Container(QtWidgets.QMainWindow):
             self.main.widgets.convert_to.setCurrentText(entry.encoder_name)
             # Then set our settings on the model
             self.app.fastflix.current_video.video_settings.video_encoder_settings = new_settings
-            # Reload the panel widgets from the model settings
-            self.main.video_options.current_settings.reload()
+            # Reload the panel widgets from the model settings. Marked as loading: otherwise the first widget set would
+            # update the page, and that overwrites the settings not shown yet with the panel's old ones.
+            self.main.loading_video = True
+            try:
+                self.main.video_options.current_settings.reload()
+            finally:
+                self.main.loading_video = False
             self.main.page_update(build_thumbnail=False)
         except Exception:
             logger.exception("Failed to apply history settings")

@@ -262,3 +262,13 @@ def test_thumbnail_creator_gives_up_on_a_hung_ffmpeg():
         background_tasks.ThumbnailCreator.run(fake)
     assert run_mock.call_args.kwargs.get("timeout")
     main.thumbnail_complete.emit.assert_called_once_with(0)
+
+
+def test_saved_option_finds_its_described_entry(qapp):
+    from fastflix.encoders.common.setting_panel import SettingPanel
+
+    box = QtWidgets.QComboBox()
+    box.addItems(["1", "1 - PSNR", "5 - VMAF"])
+    # Jobs save the bare value; the entry may carry a description
+    assert [SettingPanel._option_text(box, value) for value in ("5", "1", "7")] == ["5 - VMAF", "1", "7"]
+

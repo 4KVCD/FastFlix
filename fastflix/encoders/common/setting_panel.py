@@ -594,6 +594,14 @@ class SettingPanel(QtWidgets.QWidget):
             opt="max_muxing_queue_size",
         )
 
+    @staticmethod
+    def _option_text(combo_box, value):
+        """The combo box's text for a saved value, which may lack its description: "5" for "5 - VMAF"."""
+        options = [combo_box.itemText(i) for i in range(combo_box.count())]
+        if value in options:
+            return value
+        return next((option for option in options if option.startswith(f"{value} - ")), value)
+
     def reload(self):
         """This will reset the current settings to what is set in "current_video", useful for return from queue"""
         global ffmpeg_extra_command
@@ -609,8 +617,7 @@ class SettingPanel(QtWidgets.QWidget):
                 if isinstance(data, int):
                     self.widgets[widget_name].setCurrentIndex(data)
                 else:
-                    self.widgets[widget_name].setCurrentText(data)
-                    # Do smart check for cleaning up stuff
+                    self.widgets[widget_name].setCurrentText(self._option_text(self.widgets[widget_name], data))
 
             elif isinstance(self.widgets[widget_name], QtWidgets.QCheckBox):
                 self.widgets[widget_name].setChecked(data)
